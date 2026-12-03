@@ -8,7 +8,7 @@ Cổng người dùng tiếp nhận phản ánh và ảnh bằng chứng. Report
 
 ## Cách chạy
 
-Cài Python 3.12 64-bit và Node.js 22.12 trở lên. Mở PowerShell tại `Test_Phase`.
+Cài Python 3.12 64-bit và Node.js 22.12 trở lên.
 
 ```powershell
 1. Cài thư viện Python cho lõi hệ thống và Gemini
