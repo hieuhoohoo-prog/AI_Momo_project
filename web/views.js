@@ -829,9 +829,11 @@ export function linksView(report, graph, selection, fromBatch = false) {
     return `<option value="${esc(pair.id)}" ${pair.id === selection ? "selected" : ""}>${esc(ref(other))} · ${esc(label)}</option>`;
   }).join("");
   const find = report.status !== "resolved" ? action("Tìm theo thủ đoạn", "find-similar", "search", "small momo") : "";
-  return `${fromBatch ? link("Lượt phân tích", "#analysis/batch", "left", "small ghost back") :
-    link("AI Analysis", `#analysis/${report.id}`, "left", "small ghost back")}
-    ${reportContext(report, "", { inline: true, showSource: false })}
+  const analysisShortcut = fromBatch
+    ? link("Lượt phân tích", "#analysis/batch", "spark", "small ghost")
+    : link("AI Analysis", `#analysis/${report.id}`, "spark", "small ghost");
+  return `${action("Quay lại", "go-back", "left", "small ghost back", report.id)}
+    ${reportContext(report, analysisShortcut, { inline: true, showSource: false })}
     <div class="links-grid">
       <section class="panel">
         ${panelHead("Đồ thị quan hệ", find)}

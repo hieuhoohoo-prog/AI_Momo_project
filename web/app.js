@@ -892,6 +892,10 @@ function download(blob, filename) {
 }
 
 const actions = {
+  "go-back": (reportId) => {
+    if (history.length > 1) history.back();
+    else location.hash = reportId ? `reports/${reportId}` : "reports";
+  },
   "send-report": (_, button) => {
     if (hubAnchor === button && hubPopover.matches(":popover-open")) hubPopover.hidePopover();
     else sendReport(button);
