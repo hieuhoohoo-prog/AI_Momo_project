@@ -687,7 +687,7 @@ function sendReport(anchor) {
     <label class="field">Ảnh bằng chứng<input class="input" name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple>
       <small>Tối đa 5 ảnh, mỗi ảnh tối đa 5 MiB</small></label>
     <p class="detail-message" data-precheck role="status" hidden></p>
-    ${formActions("Gửi phản ánh")}
+    ${formActions("xác nhận")}
   </form>`, "send", anchor);
 }
 
@@ -1155,7 +1155,7 @@ const forms = {
         if (result?.missing_prompts?.length) {
           hint.textContent = result.missing_prompts.join(" ");
           hint.hidden = false;
-          form.querySelector('[type="submit"]').textContent = "Vẫn gửi phản ánh";
+          form.querySelector('[type="submit"]').textContent = "xác nhận phản ánh";
           return;
         }
         hint.hidden = true;
