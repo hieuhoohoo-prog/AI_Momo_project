@@ -74,12 +74,13 @@ def submit(
             row = connection.execute(
                 """INSERT INTO reports(
                        id, lookup_code, source, source_ref, origin_ref, dedup_key, request_digest,
-                       duplicate_digest, description, transaction_ref, amount_vnd, attachments, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                       duplicate_digest, description, transaction_ref, amount_vnd, attachments,
+                       analysis_json, created_at, updated_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
                 (
                     report_id, secrets.token_urlsafe(24), source, source_ref, origin_ref, key, request_digest,
                     duplicate_digest, report.description, report.transaction_ref, report.amount_vnd,
-                    json.dumps([asdict(item.attachment) for item in images]), now, now,
+                    json.dumps([asdict(item.attachment) for item in images]), "{}", now, now,
                 ),
             ).fetchone()
             enqueue(connection, report_id)
