@@ -31,7 +31,7 @@ $env:FB_AI_PROVIDER = 'local'
 
 Để chạy với dữ liệu mẫu, dừng máy chủ, nạp bộ mẫu bằng `.\.venv\Scripts\python.exe -m scripts.seed_operator_demo`, đặt `FB_DEMO_DATA_DIR` thành `data/operator-demo-50` rồi chạy lại lệnh khởi động.
 
-## Công nghệ và thư viện mã nguồn mở
+## Thư viện mã nguồn mở
 
 | Thành phần | Công nghệ và thư viện |
 | --- | --- |
@@ -44,7 +44,7 @@ $env:FB_AI_PROVIDER = 'local'
 
 Danh sách phụ thuộc được khai báo trong `package.json`, `package-lock.json` và các tệp `requirements*.txt`.
 
-## Tài sản có sẵn
+## Tài nguyên hiện thời
 
 | Tài sản | Vị trí trong mã nguồn |
 | --- | --- |
