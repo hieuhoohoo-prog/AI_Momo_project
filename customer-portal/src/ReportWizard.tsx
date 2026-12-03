@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, CheckCircle2, ChevronRight, Clipboard } from 'lucide-react';
+import { Check, CheckCircle2, ChevronRight } from 'lucide-react';
 import {
   categoryMessages, countDescriptionWords, incidentTime, initialIncident, maxDescriptionWords, reportFields,
   requestErrorMessage, submitReport, validateFiles, validateIncident,
@@ -12,7 +12,7 @@ import { UploadImages } from './UploadImages';
 const steps = ['stepIncident', 'stepEvidence', 'stepReview'] as const;
 type Step = 0 | 1 | 2;
 
-export function ReportWizard({ onTrack }: { onTrack: (code: string) => void }) {
+export function ReportWizard({ onTrack }: { onTrack: (phone: string) => void }) {
   const { t } = useLanguage();
   const [step, setStep] = useState<Step>(0);
   const [incident, setIncident] = useState<Incident>(initialIncident);
@@ -95,7 +95,7 @@ export function ReportWizard({ onTrack }: { onTrack: (code: string) => void }) {
       const submission = unchanged ? last : { fingerprint, files, key: crypto.randomUUID() };
       attempt.current = submission;
       const result = await submitReport(fields, files, submission.key);
-      setReceipt(result);
+      setReceipt({ ...result, phone: result.phone || fields.phone });
       setIncident(initialIncident);
       setFiles([]);
       attempt.current = null;
@@ -180,7 +180,8 @@ function IncidentFields({ incident, errors, change }: {
 
   function bind(field: keyof Incident) {
     const id = `incident-${field}`;
-    const descriptions = field === 'description' ? [`${id}-help`, `${id}-count`] : [];
+    const descriptions = field === 'description' ? [`${id}-help`, `${id}-count`]
+      : field === 'phone' ? [`${id}-help`] : [];
     if (errors[field]) descriptions.push(`${id}-error`);
     return {
       id, value: incident[field],
@@ -192,6 +193,10 @@ function IncidentFields({ incident, errors, change }: {
   }
   return (
     <>
+      <Field field="phone" label={t('phoneLabel')} required help="phoneHelp" error={errors.phone}>
+        <input type="tel" inputMode="tel" autoComplete="tel" required maxLength={20}
+          placeholder={t('phonePlaceholder')} {...bind('phone')} />
+      </Field>
       <Field field="category" label={t('categoryQuestion')} required error={errors.category}>
         <div className="category-select">
           <select required {...bind('category')}>
@@ -244,6 +249,7 @@ function ReviewDetails({ incident, files, busy, onEdit }: {
   const category = categoryMessages[incident.category as keyof typeof categoryMessages];
   const amount = incident.amount ? new Intl.NumberFormat(locale, { style: 'currency', currency: 'VND' }).format(Number(incident.amount)) : '';
   const metadata = [
+    [t('phoneLabel'), incident.phone.trim()],
     [t('categoryLabel'), category ? t(category) : ''],
     [t('incidentDate'), incidentTime(incident.occurred, locale)],
     [t('channel'), incident.channel], [t('transactionId'), incident.transaction],
@@ -273,31 +279,11 @@ function ReviewDetails({ incident, files, busy, onEdit }: {
   );
 }
 
-export function CopyCode({ value, label }: { value: string; label: string }) {
-  const { t } = useLanguage();
-  const [notice, setNotice] = useState<CopyKey>();
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice('copied');
-    } catch {
-      setNotice('copyFallback');
-    }
-  }
-  return (
-    <div className="code-row">
-      <code>{value}</code>
-      <button className="icon-button" type="button" aria-label={label} title={label}
-        onClick={() => void copy()}><Clipboard size={18} aria-hidden="true" /></button>
-      {notice && <small role="status">{t(notice)}</small>}
-    </div>
-  );
-}
-
 function ReportReceipt({ receipt, heading, onTrack }: {
-  receipt: Receipt; heading: React.RefObject<HTMLHeadingElement | null>; onTrack: (code: string) => void;
+  receipt: Receipt; heading: React.RefObject<HTMLHeadingElement | null>; onTrack: (phone: string) => void;
 }) {
   const { t } = useLanguage();
+  const phone = receipt.phone ?? '';
   return (
     <section className="surface receipt">
       <CheckCircle2 className="receipt-icon" size={35} aria-hidden="true" />
@@ -305,10 +291,10 @@ function ReportReceipt({ receipt, heading, onTrack }: {
       <p className="muted">{t('receiptDescription')}</p>
       <div className="review-card receipt-codes">
         <div><h3>{t('reportId')}</h3><div className="code-row"><code>{receipt.id}</code></div></div>
-        <div><h3>{t('lookupCode')}</h3><CopyCode value={receipt.lookup_code} label={t('copyLookupCode')} /></div>
-        <p className="muted">{t('keepLookupCode')}</p>
+        {phone && <div><h3>{t('registeredPhone')}</h3><div className="code-row"><code>{phone}</code></div></div>}
+        <p className="muted">{t('keepPhoneNote')}</p>
       </div>
-      <button className="button primary" type="button" onClick={() => onTrack(receipt.lookup_code)}>{t('trackReceipt')}</button>
+      <button className="button primary" type="button" onClick={() => onTrack(phone)}>{t('trackReceipt')}</button>
     </section>
   );
 }

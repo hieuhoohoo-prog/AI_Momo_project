@@ -32,7 +32,7 @@ class ReportInput(InputModel):
 
 
 class LookupInput(InputModel):
-    lookup_code: str = Field(min_length=24, max_length=64)
+    phone: Annotated[str, StringConstraints(strip_whitespace=True, min_length=9, max_length=20)]
 
 
 class TriageInput(InputModel):

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Circle, Clock } from 'lucide-react';
-import { incidentTime, localizedSupportResponse, requestErrorMessage, sendEvidence, trackReport, validateFiles, type TrackingResult } from './customerApi';
+import {
+  incidentTime, localizedSupportResponse, requestErrorMessage, sendEvidence,
+  trackReportByPhone, validateFiles, validatePhone, type TrackingResult,
+} from './customerApi';
 import { useLanguage } from './i18n';
 import type { CopyKey, Message } from './messages';
 import { UploadImages } from './UploadImages';
@@ -53,59 +56,74 @@ export function ReportTracker({ initialCode, onHelp, onNewRequest }: {
   initialCode: string; onHelp: () => void; onNewRequest: () => void;
 }) {
   const { language, locale, t } = useLanguage();
-  const [code, setCode] = useState(initialCode);
-  const [tracking, setTracking] = useState<TrackingResult>();
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState<'lookup' | 'evidence' | null>(null);
+  const [phone, setPhone] = useState(initialCode);
+  const [results, setResults] = useState<TrackingResult[]>([]);
+  const [filesByReport, setFilesByReport] = useState<Record<string, File[]>>({});
+  const [busy, setBusy] = useState<'lookup' | string | null>(null);
   const [error, setError] = useState<Message>();
-  const [notice, setNotice] = useState<CopyKey>();
+  const [noticeByReport, setNoticeByReport] = useState<Record<string, CopyKey>>({});
   const inFlight = useRef(false);
   const resultHeading = useRef<HTMLHeadingElement>(null);
-  const reportId = tracking?.id;
-  const response = tracking?.response;
-  const responseText = response && localizedSupportResponse(response.message, language);
+  const firstReportId = results[0]?.id;
 
   useEffect(() => {
-    if (reportId) resultHeading.current?.focus();
-  }, [reportId]);
+    if (firstReportId) resultHeading.current?.focus();
+  }, [firstReportId]);
+
+  useEffect(() => {
+    if (!initialCode.trim() || validatePhone(initialCode)) return;
+    void fetchByPhone(initialCode);
+  }, [initialCode]);
+
+  async function fetchByPhone(targetPhone: string) {
+    if (inFlight.current) return;
+    setResults([]);
+    setFilesByReport({});
+    setNoticeByReport({});
+    const phoneError = validatePhone(targetPhone);
+    if (phoneError) {
+      setError(phoneError);
+      return;
+    }
+    inFlight.current = true;
+    setBusy('lookup');
+    setError(undefined);
+    try {
+      const data = await trackReportByPhone(targetPhone);
+      setPhone(data.phone);
+      setResults(data.items);
+    } catch (failure) {
+      setError(requestErrorMessage(failure, 'trackerFallback'));
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  }
 
   async function lookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
-    const key = code.trim();
-    setTracking(undefined);
-    setFiles([]);
-    setNotice(undefined);
-    if (!/^[a-zA-Z0-9_-]{24,64}$/.test(key)) {
-      setError('invalidLookupCode');
-      return;
-    }
-    await perform('lookup', () => trackReport(key));
+    await fetchByPhone(phone);
   }
 
-  async function upload(event: FormEvent<HTMLFormElement>) {
+  async function upload(event: FormEvent<HTMLFormElement>, item: TrackingResult) {
     event.preventDefault();
-    if (inFlight.current || !tracking?.evidence_request_id) return;
+    if (inFlight.current || !item.evidence_request_id) return;
+    const files = filesByReport[item.id] ?? [];
     const validation = validateFiles(files);
     if (!files.length || validation) {
       setError(validation ?? 'imageRequired');
       return;
     }
-    await perform('evidence', async () => ({ ...tracking, ...await sendEvidence(tracking, files) }));
-  }
-
-  async function perform(action: 'lookup' | 'evidence', request: () => Promise<TrackingResult>) {
     inFlight.current = true;
-    setBusy(action);
+    setBusy(item.id);
     setError(undefined);
-    setNotice(undefined);
     try {
-      const result = await request();
-      setTracking(result);
-      if (action === 'evidence') {
-        setFiles([]);
-        setNotice('evidenceReceived');
-      }
+      const updated = await sendEvidence(item, files);
+      setResults((current) =>
+        current.map((entry) => (entry.id === item.id ? { ...entry, ...updated } : entry)),
+      );
+      setFilesByReport((current) => ({ ...current, [item.id]: [] }));
+      setNoticeByReport((current) => ({ ...current, [item.id]: 'evidenceReceived' }));
     } catch (failure) {
       setError(requestErrorMessage(failure, 'trackerFallback'));
     } finally {
@@ -119,15 +137,15 @@ export function ReportTracker({ initialCode, onHelp, onNewRequest }: {
       <h2>{t('trackerHeading')}</h2>
       <form className="tracker-form" onSubmit={(event) => void lookup(event)} noValidate>
         <div className="field">
-          <label htmlFor="lookup-code">{t('lookupCode')} <span className="required">{t('required')}</span></label>
-          <input id="lookup-code" autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={64}
-            value={code} disabled={busy !== null} placeholder={t('enterLookupCode')}
+          <label htmlFor="lookup-phone">{t('phoneLabel')} <span className="required">{t('required')}</span></label>
+          <input id="lookup-phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={20}
+            value={phone} disabled={busy !== null} placeholder={t('enterPhone')}
             onChange={(event) => {
-              setCode(event.target.value);
-              setTracking(undefined);
-              setFiles([]);
+              setPhone(event.target.value);
+              setResults([]);
+              setFilesByReport({});
               setError(undefined);
-              setNotice(undefined);
+              setNoticeByReport({});
             }} />
         </div>
         <button className="button primary" type="submit" disabled={busy !== null}>
@@ -135,47 +153,60 @@ export function ReportTracker({ initialCode, onHelp, onNewRequest }: {
         </button>
       </form>
       {error && <p className="form-error" role="alert">{t(error)}</p>}
-      {notice && <p className="form-success" role="status">{t(notice)}</p>}
-      {tracking && (
-        <section className="tracking-result" aria-labelledby="tracking-report-id">
-          <div className="tracking-id">
-            <h3 id="tracking-report-id" ref={resultHeading} tabIndex={-1}>{t('reportId')}</h3>
-            <div className="code-row"><code>{tracking.id}</code></div>
-          </div>
-          <div className="status-heading">
-            <h3>{t('currentStatus')}</h3>
-            <span className="status-chip" data-status={tracking.status}>
-              {t(tracking.response ? 'statusResultReturned' : statusLabels[tracking.status])}
-            </span>
-          </div>
-          <p className="muted">{t('lastUpdated')} <time dateTime={tracking.updated_at}>{incidentTime(tracking.updated_at, locale)}</time></p>
-          <ReportProgress tracking={tracking} />
-          <section className="support-response" aria-labelledby="support-response-title">
-            <h3 id="support-response-title">{t('supportResponse')}</h3>
-            {response && responseText ? (
-              <>
-                <p className="narrative" dir="auto" lang={responseText.lang}>{responseText.text}</p>
-                <p className="muted">{t('lastUpdated')}{' '}
-                  <time dateTime={response.updated_at}>{incidentTime(response.updated_at, locale)}</time>
-                </p>
-              </>
-            ) : <p className="muted">{t(tracking.status === 'resolved' ? 'responseUnpublished' : 'responsePending')}</p>}
+      {results.map((tracking, index) => {
+        const response = tracking.response;
+        const responseText = response && localizedSupportResponse(response.message, language);
+        const notice = noticeByReport[tracking.id];
+        return (
+          <section key={tracking.id} className="tracking-result" aria-labelledby={`tracking-report-id-${tracking.id}`}>
+            <div className="tracking-id">
+              <h3 id={`tracking-report-id-${tracking.id}`} ref={index === 0 ? resultHeading : undefined} tabIndex={-1}>
+                {t('reportId')}
+              </h3>
+              <div className="code-row"><code>{tracking.id}</code></div>
+            </div>
+            <div className="status-heading">
+              <h3>{t('currentStatus')}</h3>
+              <span className="status-chip" data-status={tracking.status}>
+                {t(tracking.response ? 'statusResultReturned' : statusLabels[tracking.status])}
+              </span>
+            </div>
+            <p className="muted">{t('lastUpdated')} <time dateTime={tracking.updated_at}>{incidentTime(tracking.updated_at, locale)}</time></p>
+            <ReportProgress tracking={tracking} />
+            <section className="support-response" aria-labelledby={`support-response-title-${tracking.id}`}>
+              <h3 id={`support-response-title-${tracking.id}`}>{t('supportResponse')}</h3>
+              {response && responseText ? (
+                <>
+                  <p className="narrative" dir="auto" lang={responseText.lang}>{responseText.text}</p>
+                  <p className="muted">{t('lastUpdated')}{' '}
+                    <time dateTime={response.updated_at}>{incidentTime(response.updated_at, locale)}</time>
+                  </p>
+                </>
+              ) : <p className="muted">{t(tracking.status === 'resolved' ? 'responseUnpublished' : 'responsePending')}</p>}
+            </section>
+            {notice && <p className="form-success" role="status">{t(notice)}</p>}
+            {tracking.evidence_request_id && (
+              <form className="additional-evidence" onSubmit={(event) => void upload(event, tracking)}>
+                <h3>{t('evidenceRequested')}</h3>
+                {tracking.evidence_request && <p className="narrative" dir="auto">{tracking.evidence_request}</p>}
+                <UploadImages
+                  files={filesByReport[tracking.id] ?? []}
+                  onChange={(next) => setFilesByReport((current) => ({ ...current, [tracking.id]: next }))}
+                  disabled={busy !== null}
+                />
+                <button className="button primary" type="submit" disabled={busy !== null}>
+                  {t(busy === tracking.id ? 'sendingEvidence' : 'sendEvidence')}
+                </button>
+              </form>
+            )}
           </section>
-          {tracking.evidence_request_id && (
-            <form className="additional-evidence" onSubmit={(event) => void upload(event)}>
-              <h3>{t('evidenceRequested')}</h3>
-              {tracking.evidence_request && <p className="narrative" dir="auto">{tracking.evidence_request}</p>}
-              <UploadImages files={files} onChange={setFiles} disabled={busy !== null} />
-              <button className="button primary" type="submit" disabled={busy !== null}>
-                {t(busy === 'evidence' ? 'sendingEvidence' : 'sendEvidence')}
-              </button>
-            </form>
-          )}
-          <div className="tracking-actions">
-            <button className="button secondary" type="button" disabled={busy !== null} onClick={onHelp}>{t('backToHub')}</button>
-            <button className="button primary" type="button" disabled={busy !== null} onClick={onNewRequest}>{t('newRequest')}</button>
-          </div>
-        </section>
+        );
+      })}
+      {results.length > 0 && (
+        <div className="tracking-actions">
+          <button className="button secondary" type="button" disabled={busy !== null} onClick={onHelp}>{t('backToHub')}</button>
+          <button className="button primary" type="button" disabled={busy !== null} onClick={onNewRequest}>{t('newRequest')}</button>
+        </div>
       )}
     </section>
   );

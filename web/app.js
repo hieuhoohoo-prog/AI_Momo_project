@@ -47,7 +47,7 @@ const hub = {
   duplicates: false, review: false, filters: false, selected: new Set(),
 };
 const messages = {
-  "Report not found.": "Không tìm thấy phản ánh hoặc mã tra cứu.",
+  "Report not found.": "Không tìm thấy phản ánh hoặc số điện thoại này.",
   "This evidence request is no longer open.": "Yêu cầu này đã thay đổi. Tra cứu lại để tiếp tục.",
   "Expected a valid JPEG, PNG, or WebP image.": "Chọn ảnh JPEG, PNG hoặc WebP hợp lệ.",
   "Evidence storage is temporarily unavailable.": "Chưa thể mở hoặc lưu ảnh lúc này. Hãy thử lại.",
@@ -653,14 +653,14 @@ function syncHubTriggers() {
 function searchPopover(mode = "queue", anchor) {
   const tracking = mode === "tracking";
   const fields = tracking
-    ? `<label class="field">Mã tra cứu<input class="input" name="lookup_code" required minlength="24" maxlength="64"
-        autocomplete="off" value="${esc(sessionStorage.getItem("fraudbridge-lookup"))}"></label>`
+    ? `<label class="field">Số điện thoại khách hàng<input class="input" name="phone" type="tel" inputmode="tel" required minlength="9" maxlength="20"
+        placeholder="Ví dụ: 0901234567" autocomplete="off" value="${esc(sessionStorage.getItem("fraudbridge-lookup-phone") || "")}"></label>`
     : `<label class="field">Tìm trong hàng chờ<input class="input" id="report-search" name="query" type="search" maxlength="160"
-        placeholder="Mã phản ánh, giao dịch hoặc nội dung" autocomplete="off" value="${esc(hub.q)}"></label>`;
+        placeholder="Mã phản ánh, SĐT, giao dịch hoặc nội dung" autocomplete="off" value="${esc(hub.q)}"></label>`;
   showHubPopover("Tìm phản ánh", `
     <div class="tabs hub-search-modes" role="group" aria-label="Cách tìm phản ánh">
       <button type="button" class="tab" data-action="search-mode" data-id="queue" aria-pressed="${!tracking}">Hàng chờ</button>
-      <button type="button" class="tab" data-action="search-mode" data-id="tracking" aria-pressed="${tracking}">Tra cứu bằng mã</button>
+      <button type="button" class="tab" data-action="search-mode" data-id="tracking" aria-pressed="${tracking}">Tra cứu bằng SĐT</button>
     </div>
     <form class="form" data-form="${tracking ? "lookup" : "search-queue"}">
       ${fields}${formActions(tracking ? "Tra cứu" : "Tìm phản ánh")}
@@ -673,6 +673,7 @@ function sendReport(anchor) {
     <label class="field">Kênh gửi<select class="select" name="source" id="intake-source">${Object.entries(sources).map(
       ([key, [label]]) => `<option value="${key}">${label}</option>`,
     ).join("")}</select></label>
+    <label class="field" id="customer-phone-field">Số điện thoại khách hàng<input class="input" name="phone" type="tel" inputmode="tel" required maxlength="20" placeholder="Ví dụ: 0901234567"></label>
     <div class="field-pair" id="import-fields" hidden>
       <label class="field">Mã tại kênh<input class="input" name="source_ref" maxlength="160"></label>
       <label class="field">Mã nguồn gốc<input class="input" name="origin_ref" maxlength="160" placeholder="Nếu là bản chuyển tiếp"></label>
@@ -692,11 +693,12 @@ function sendReport(anchor) {
 }
 
 function showTracking(item, sent = false) {
-  sessionStorage.setItem("fraudbridge-lookup", item.lookup_code);
+  const phoneDisplay = item.phone || item.lookup_code;
+  if (item.phone) sessionStorage.setItem("fraudbridge-lookup-phone", item.phone);
   showHubPopover(sent ? "Đã nhận phản ánh" : "Trạng thái phản ánh", `
     <ol class="status-steps" aria-label="Tiến độ">${Object.values(statuses).map(([label], index) =>
       `<li class="${index + 1 === item.step ? "active" : ""}" ${index + 1 === item.step ? 'aria-current="step"' : ""}>${label}</li>`).join("")}</ol>
-    <p class="lookup-code">${esc(item.lookup_code)}</p>
+    <p class="lookup-code">${esc(phoneDisplay)}</p>
     ${item.evidence_request ? `<p class="detail-message">${esc(item.evidence_request)}</p>
       <form class="form supplement-form" data-form="supplement">
         <input type="hidden" name="lookup_code" value="${esc(item.lookup_code)}">
@@ -704,7 +706,7 @@ function showTracking(item, sent = false) {
         <label class="field">Ảnh bổ sung<input class="input" name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple required></label>
         ${formActions("Gửi ảnh")}
       </form>` : `<div class="dialog-actions">
-        ${action("Sao chép mã", "copy-code", "copy")}
+        ${action("Sao chép SĐT", "copy-code", "copy")}
         ${sent && item.id ? action("Mở phản ánh", "open-report", "file", "momo", item.id) : action("Xong", "close-dialog", "check", "momo")}
         </div>`}`, "tracking");
 }
@@ -950,7 +952,7 @@ const actions = {
   "close-link-report": () => closeLinkReport(true),
   "copy-code": async () => {
     await navigator.clipboard.writeText(hubPopover.querySelector(".lookup-code").textContent);
-    showToast("Đã sao chép mã tra cứu.");
+    showToast("Đã sao chép số điện thoại.");
   },
   filters: (_, button) => {
     hub.filters = !hub.filters;
@@ -1089,6 +1091,11 @@ document.addEventListener("change", (event) => {
   if (id === "intake-source") {
     const importer = value !== "in_app";
     document.querySelector("#import-fields").hidden = !importer;
+    const phoneWrap = document.querySelector("#customer-phone-field");
+    if (phoneWrap) {
+      phoneWrap.hidden = importer;
+      phoneWrap.querySelector("input").required = !importer;
+    }
     event.target.form.elements.source_ref.required = importer;
   }
   if (id === "case-outcome") {
@@ -1137,9 +1144,13 @@ const forms = {
     verifyFiles(data);
     const imported = data.get("source") !== "in_app";
     const key = formKey;
-    if (!imported) for (const key of ["source", "source_ref", "origin_ref"]) data.delete(key);
-    for (const key of ["amount_vnd", "transaction_ref", "origin_ref"]) {
-      if (!data.get(key)?.trim()) data.delete(key);
+    if (!imported) {
+      for (const field of ["source", "source_ref", "origin_ref"]) data.delete(field);
+    } else {
+      data.delete("phone");
+    }
+    for (const field of ["amount_vnd", "transaction_ref", "origin_ref"]) {
+      if (!data.get(field)?.trim()) data.delete(field);
     }
     if (!imported) {
       const draft = {
@@ -1166,14 +1177,14 @@ const forms = {
     hub.offset = 0;
     if (form.isConnected && hubPopover.matches(":popover-open")) showTracking(item, true);
     else {
-      sessionStorage.setItem("fraudbridge-lookup", item.lookup_code);
-      showToast("Đã nhận phản ánh. Mã tra cứu đã được lưu.");
+      if (item.phone) sessionStorage.setItem("fraudbridge-lookup-phone", item.phone);
+      showToast("Đã nhận phản ánh. Số điện thoại tra cứu đã được lưu.");
     }
     if (current.name === "reports" && !current.id) await Promise.all([refreshList(), refreshChart()]);
   },
   lookup: async (data, _, form) => {
     const item = await api("/api/customer/reports/status", {
-      method: "POST", json: { lookup_code: data.get("lookup_code").trim() },
+      method: "POST", json: { phone: data.get("phone").trim() },
     });
     if (form.isConnected && hubPopover.matches(":popover-open")) showTracking(item);
   },

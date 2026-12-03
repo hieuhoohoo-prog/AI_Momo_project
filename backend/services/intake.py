@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 from dataclasses import asdict
@@ -12,6 +13,15 @@ from backend.core.storage import ImageUpload, Storage, discard, store
 from backend.models.records import attachments, customer_view, record_id
 from backend.schemas.core import ReportInput, Source
 from backend.services.analysis_jobs import enqueue
+
+
+def normalize_phone(raw: str) -> str:
+    digits = re.sub(r"\D+", "", raw.strip())
+    if digits.startswith("84") and len(digits) == 11:
+        digits = "0" + digits[2:]
+    if not re.fullmatch(r"0\d{9}", digits):
+        raise HTTPException(422, detail="Vui lòng nhập số điện thoại hợp lệ (10 chữ số, bắt đầu bằng 0).")
+    return digits
 
 
 def digest(data: object) -> str:
@@ -59,7 +69,7 @@ def submit(
     with db.session() as connection:
         previous = existing_report(connection, source, source_ref, key, request_digest)
         if previous is not None:
-            return {"id": previous["id"], **customer_view(previous)}, False
+            return {"id": previous["id"], "phone": previous["origin_ref"], **customer_view(previous)}, False
 
     store(storage, images)
     created = False
@@ -67,7 +77,7 @@ def submit(
         with db.session(write=True) as connection:
             row = existing_report(connection, source, source_ref, key, request_digest)
             if row is not None:
-                return {"id": row["id"], **customer_view(row)}, False
+                return {"id": row["id"], "phone": row["origin_ref"], **customer_view(row)}, False
 
             report_id = record_id()
             now = utc_now()
@@ -85,9 +95,9 @@ def submit(
             ).fetchone()
             enqueue(connection, report_id)
             audit(connection, "report_received", actor, report_id=report_id,
-                  details={"source": source, "amount_vnd": report.amount_vnd})
+                  details={"source": source, "amount_vnd": report.amount_vnd, "phone": origin_ref})
         created = True
-        return {"id": row["id"], **customer_view(row)}, True
+        return {"id": row["id"], "phone": row["origin_ref"], **customer_view(row)}, True
     finally:
         if not created:
             discard(storage, images)
@@ -100,8 +110,18 @@ def lookup(connection: sqlite3.Connection, code: str) -> sqlite3.Row:
     return row
 
 
-def tracking_result(connection: sqlite3.Connection, code: str) -> dict:
-    row = lookup(connection, code)
+def lookup_by_phone(connection: sqlite3.Connection, raw_phone: str) -> tuple[str, list[sqlite3.Row]]:
+    phone = normalize_phone(raw_phone)
+    rows = connection.execute(
+        "SELECT * FROM reports WHERE origin_ref = ? ORDER BY created_at DESC",
+        (phone,),
+    ).fetchall()
+    if not rows:
+        raise HTTPException(404, detail="Report not found.")
+    return phone, rows
+
+
+def _build_tracking_item(connection: sqlite3.Connection, row: sqlite3.Row) -> dict:
     started = connection.execute(
         """SELECT min(a.created_at) FROM audit_logs a
            WHERE (a.report_id = :report AND a.action IN ('report_triaged', 'evidence_requested'))
@@ -121,8 +141,25 @@ def tracking_result(connection: sqlite3.Connection, code: str) -> dict:
         if published and published["message"]:
             response = {"message": published["message"], "updated_at": published["created_at"]}
     return {
-        **customer_view(row), "id": row["id"], "received_at": row["created_at"],
-        "evaluation_started_at": started, "response": response,
+        **customer_view(row),
+        "id": row["id"],
+        "phone": row["origin_ref"],
+        "received_at": row["created_at"],
+        "evaluation_started_at": started,
+        "response": response,
+    }
+
+
+def tracking_result(connection: sqlite3.Connection, code: str) -> dict:
+    row = lookup(connection, code)
+    return _build_tracking_item(connection, row)
+
+
+def tracking_results_by_phone(connection: sqlite3.Connection, raw_phone: str) -> dict:
+    phone, rows = lookup_by_phone(connection, raw_phone)
+    return {
+        "phone": phone,
+        "items": [_build_tracking_item(connection, row) for row in rows],
     }
 
 
@@ -144,7 +181,7 @@ def supplement(db: Database, storage: Storage, code: str, request_id: str, image
         if not staged:
             if row["evidence_request_id"] == request_id:
                 raise HTTPException(422, detail="Attach at least one new image.")
-            return customer_view(row)
+            return {"phone": row["origin_ref"], **customer_view(row)}
 
     store(storage, staged)
     committed = set()
@@ -166,6 +203,6 @@ def supplement(db: Database, storage: Storage, code: str, request_id: str, image
                     details={"request_id": request_id, "attachment_ids": [item.attachment.id for item in new]},
                 )
         committed = {item.attachment.id for item in new}
-        return customer_view(row)
+        return {"phone": row["origin_ref"], **customer_view(row)}
     finally:
         discard(storage, [item for item in staged if item.attachment.id not in committed])

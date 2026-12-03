@@ -8,6 +8,7 @@ from backend.schemas.intelligence import ReportAnalysis, ReportCompleteness
 
 class Tracking(BaseModel):
     lookup_code: str
+    phone: str | None = None
     status: ReportStatus
     step: Literal[1, 2, 3]
     evidence_request: str | None
@@ -28,6 +29,11 @@ class TrackingResult(Submitted):
     received_at: str
     evaluation_started_at: str | None
     response: CustomerResponse | None
+
+
+class TrackingResultList(BaseModel):
+    phone: str
+    items: list[TrackingResult]
 
 
 class AttachmentView(BaseModel):

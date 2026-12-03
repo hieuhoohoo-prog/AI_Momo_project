@@ -2,6 +2,7 @@ import { translate, type CopyKey, type Language, type Message } from './messages
 
 export type Tracking = {
   lookup_code: string;
+  phone?: string | null;
   status: 'received' | 'in_review' | 'resolved';
   step: 1 | 2 | 3;
   evidence_request: string | null;
@@ -18,8 +19,12 @@ export type TrackingResult = Tracking & {
   response: { message: string; updated_at: string } | null;
 };
 
+export type TrackingResultList = {
+  phone: string;
+  items: TrackingResult[];
+};
+
 export function localizedSupportResponse(message: string, language: Language) {
-  // A public reply may include both languages under standalone [vi] and [en] lines.
   const sections = message.split(/^\[(vi|en)\][ \t]*\r?\n/gm);
   const [prefix, firstLanguage, firstText, secondLanguage, secondText] = sections;
   if (sections.length === 5 && !prefix.trim() && firstLanguage !== secondLanguage && firstText.trim() && secondText.trim()) {
@@ -37,6 +42,7 @@ export const categoryMessages = {
 } as const satisfies Record<string, CopyKey>;
 
 export type Incident = {
+  phone: string;
   category: string;
   occurred: string;
   transaction: string;
@@ -48,7 +54,7 @@ export type Incident = {
 };
 
 export const initialIncident: Incident = {
-  category: '', occurred: '', transaction: '', amount: '',
+  phone: '', category: '', occurred: '', transaction: '', amount: '',
   recipient: '', channel: '', link: '', description: '',
 };
 
@@ -60,8 +66,25 @@ export function countDescriptionWords(description: string) {
   return description.match(/\S+/gu)?.length ?? 0;
 }
 
+export function normalizePhoneInput(raw: string) {
+  const digits = raw.replace(/\D+/g, '');
+  if (digits.startsWith('84') && digits.length === 11) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+export function validatePhone(raw: string): CopyKey | undefined {
+  if (!raw.trim()) return 'validationPhoneRequired';
+  const normalized = normalizePhoneInput(raw);
+  if (!/^0\d{9}$/.test(normalized)) return 'validationPhoneInvalid';
+  return undefined;
+}
+
 export function validateIncident(incident: Incident): IncidentErrors {
   const errors: IncidentErrors = {};
+  const phoneError = validatePhone(incident.phone);
+  if (phoneError) errors.phone = phoneError;
   if (!Object.hasOwn(categoryMessages, incident.category)) errors.category = 'validationCategory';
   if (!incident.description.trim()) errors.description = 'validationDescription';
   else if (countDescriptionWords(incident.description) > maxDescriptionWords) errors.description = 'validationDescriptionWords';
@@ -93,7 +116,9 @@ export function incidentTime(instant: string, locale: string) {
 
 export function reportFields(incident: Incident) {
   const category = categoryMessages[incident.category as keyof typeof categoryMessages];
+  const phone = normalizePhoneInput(incident.phone);
   const lines = [
+    ['Số điện thoại liên hệ', phone],
     ['Loại phản ánh', category ? translate('vi', category) : ''],
     ['Thời điểm xảy ra (UTC)', incident.occurred ? new Date(incident.occurred).toISOString() : ''],
     ['Kênh xảy ra sự việc', incident.channel.trim()],
@@ -102,7 +127,7 @@ export function reportFields(incident: Incident) {
   ].filter(([, value]) => value);
   const context = lines.map(([label, value]) => `${label}: ${value}`).join('\n');
   const description = `${incident.description.trim()}\n\n${context}`;
-  return { description, transaction: incident.transaction.trim(), amount: incident.amount };
+  return { phone, description, transaction: incident.transaction.trim(), amount: incident.amount };
 }
 
 export const maxImages = 5;
@@ -173,6 +198,7 @@ async function customerRequest<T>(path: string, body: BodyInit, headers?: Header
 
 export function submitReport(fields: ReturnType<typeof reportFields>, files: File[], key: string) {
   const payload = new FormData();
+  payload.set('phone', fields.phone);
   payload.set('description', fields.description);
   if (fields.transaction) payload.set('transaction_ref', fields.transaction);
   if (fields.amount) payload.set('amount_vnd', fields.amount);
@@ -180,8 +206,8 @@ export function submitReport(fields: ReturnType<typeof reportFields>, files: Fil
   return customerRequest<Receipt>('', payload, { 'Idempotency-Key': key });
 }
 
-export function trackReport(lookupCode: string) {
-  return customerRequest<TrackingResult>('/result', JSON.stringify({ lookup_code: lookupCode }), {
+export function trackReportByPhone(phone: string) {
+  return customerRequest<TrackingResultList>('/result', JSON.stringify({ phone: normalizePhoneInput(phone) }), {
     'Content-Type': 'application/json',
   });
 }

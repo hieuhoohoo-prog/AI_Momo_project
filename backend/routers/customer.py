@@ -8,11 +8,19 @@ from backend.core.storage import read_images
 from backend.models.records import customer_view
 from backend.schemas.ai_extraction import PreCheckInput, PreCheckResult
 from backend.schemas.core import Identifier, LookupInput, Reference, ReportInput
-from backend.schemas.responses import Submitted, Tracking, TrackingResult
-from backend.services.intake import idempotency_key, lookup, submit, supplement, tracking_result
+from backend.schemas.responses import Submitted, Tracking, TrackingResultList
+from backend.services.intake import (
+    idempotency_key,
+    lookup_by_phone,
+    normalize_phone,
+    submit,
+    supplement,
+    tracking_results_by_phone,
+)
 
 
 router = APIRouter(prefix="/api/customer", tags=["Customer"])
+PhoneText = Annotated[str, Form(min_length=9, max_length=20)]
 ReportText = Annotated[str, Form(min_length=1, max_length=12_000)]
 TransactionRef = Annotated[Reference | None, Form()]
 AmountVnd = Annotated[int | None, Form(ge=0, le=10**15)]
@@ -47,16 +55,18 @@ def report_form(description: str, transaction_ref: str | None, amount_vnd: int |
 
 @router.post("/reports", response_model=Submitted, status_code=201, responses={200: {"model": Submitted}})
 def receive(
-    request: Request, response: Response, description: ReportText, transaction_ref: TransactionRef = None,
-    amount_vnd: AmountVnd = None, images: Annotated[list[UploadFile] | None, File()] = None,
+    request: Request, response: Response, phone: PhoneText, description: ReportText,
+    transaction_ref: TransactionRef = None, amount_vnd: AmountVnd = None,
+    images: Annotated[list[UploadFile] | None, File()] = None,
     request_key: RequestKey = None,
 ):
     state = request.app.state
+    normalized_phone = normalize_phone(phone)
     key = idempotency_key(request_key, "customer")
     report = report_form(description, transaction_ref, amount_vnd)
     item, created = submit(
         state.database, state.storage, report, read_images(images or []),
-        source="in_app", actor="customer", key=key,
+        source="in_app", actor="customer", origin_ref=normalized_phone, key=key,
     )
     response.status_code = 201 if created else 200
     response.headers["Cache-Control"] = "no-store"
@@ -66,17 +76,18 @@ def receive(
 @router.post("/reports/status", response_model=Tracking)
 def status(request: Request, response: Response, payload: LookupInput):
     with request.app.state.database.session() as connection:
-        item = customer_view(lookup(connection, payload.lookup_code))
+        _, rows = lookup_by_phone(connection, payload.phone)
+        item = {"phone": rows[0]["origin_ref"], **customer_view(rows[0])}
     response.headers["Cache-Control"] = "no-store"
     return item
 
 
-@router.post("/reports/result", response_model=TrackingResult)
+@router.post("/reports/result", response_model=TrackingResultList)
 def result(request: Request, response: Response, payload: LookupInput):
     with request.app.state.database.session(snapshot=True) as connection:
-        item = tracking_result(connection, payload.lookup_code)
+        data = tracking_results_by_phone(connection, payload.phone)
     response.headers["Cache-Control"] = "no-store"
-    return item
+    return data
 
 
 @router.post("/reports/evidence", response_model=Tracking)
