@@ -25,8 +25,6 @@ DEMO_ACTOR = "momo_demo"
 
 
 def local_staff(request: Request) -> str:
-    if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
-        raise HTTPException(403, "Workspace demo chỉ chạy trên máy này.")
     if request.headers.get("X-FraudBridge-Demo") != "1":
         raise HTTPException(401, "Mở lại trang FraudBridge để tiếp tục.")
     return DEMO_ACTOR
@@ -37,7 +35,10 @@ def create_demo():
     app = create_app(Settings.from_env(
         staff_key=secrets.token_urlsafe(32), data_dir=data_dir, staff_actor=DEMO_ACTOR, allowed_origins=(),
     ))
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "ai-momo-project.onrender.com", "*.onrender.com"],
+    )
     app.dependency_overrides[staff_actor] = local_staff
     if os.environ.get("FB_DEMO_SEED", "1") == "1":
         seed_demo(app.state.database, app.state.storage)
@@ -45,7 +46,11 @@ def create_demo():
     @app.middleware("http")
     async def local_origin(request: Request, call_next):
         origin = request.headers.get("origin")
-        if request.url.path.startswith("/api/") and origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+        scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
+        if request.url.path.startswith("/api/") and origin and origin not in {
+            f"{request.url.scheme}://{request.url.netloc}",
+            f"{scheme}://{request.url.netloc}",
+        }:
             return JSONResponse({"detail": "Open FraudBridge to submit this request."}, status_code=403)
         response = await call_next(request)
         if request.url.path in WORKSPACE_ENTRY_POINTS:
