@@ -80,7 +80,7 @@ def submit(
                 (
                     report_id, secrets.token_urlsafe(24), source, source_ref, origin_ref, key, request_digest,
                     duplicate_digest, report.description, report.transaction_ref, report.amount_vnd,
-                    json.dumps([asdict(item.attachment) for item in images]), "{}", now, now,
+                    json.dumps([asdict(item.attachment) for item in images]), "null", now, now,
                 ),
             ).fetchone()
             enqueue(connection, report_id)

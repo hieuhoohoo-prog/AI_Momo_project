@@ -55,7 +55,7 @@ def inbox(
     if duplicates_only:
         where.append("possible_duplicate = 1")
     if analyzed_only:
-        where.append("analysis_json IS NOT NULL")
+        where.append("analysis_json IS NOT NULL AND analysis_json != 'null' AND analysis_json != '{}'")
     if q:
         where.append("""(
             instr(casefold(description), casefold(:q)) > 0
@@ -114,9 +114,10 @@ def report_detail(connection: sqlite3.Connection, report_id: str, high_amount: i
     receipt = next((event["details"] for event in events if event["action"] == "report_received"), {})
     item = items[0]
     missing = missing_fields(item["transaction_ref"], item["amount_vnd"], bool(item["attachments"]))
+    parsed_analysis = json.loads(get_report(connection, report_id)["analysis_json"] or "null")
     return {
         **item,
-        "analysis": json.loads(get_report(connection, report_id)["analysis_json"] or "null"),
+        "analysis": parsed_analysis if parsed_analysis else None,
         "analysis_state": analysis_state(connection, report_id) if item["status"] != "resolved" else None,
         "completeness": {"state": "needs_info" if missing else "ready", "missing": missing},
         "submitted_amount_vnd": receipt.get("amount_vnd"),
